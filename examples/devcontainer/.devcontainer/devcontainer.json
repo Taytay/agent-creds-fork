@@ -1,0 +1,22 @@
+{
+  "name": "agent-creds-hardened-devcontainer",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspace",
+
+  "features": {
+    "../../features/agent-creds-hardening": {
+      "protectedTokens": "GITHUB_TOKEN,STRIPE_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY",
+      "hiddenCredentialFiles": ".ssh/id_rsa,.ssh/id_ed25519,.aws/credentials,.docker/config.json,.kube/config,.npmrc"
+    }
+  },
+
+  "containerEnv": {
+    "NODE_EXTRA_CA_CERTS": "/usr/local/share/ca-certificates/agent-creds-ca.crt",
+    "SSL_CERT_FILE": "/usr/local/share/ca-certificates/agent-creds-ca.crt",
+    "REQUESTS_CA_BUNDLE": "/usr/local/share/ca-certificates/agent-creds-ca.crt",
+    "CURL_CA_BUNDLE": "/usr/local/share/ca-certificates/agent-creds-ca.crt"
+  },
+
+  "postCreateCommand": "echo 'agent-creds proxy active — all HTTPS traffic routes through envoy'"
+}

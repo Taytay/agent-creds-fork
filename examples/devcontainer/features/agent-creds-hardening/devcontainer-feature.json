@@ -1,0 +1,24 @@
+{
+  "id": "agent-creds-hardening",
+  "version": "1.0.0",
+  "name": "Agent Creds Container Hardening",
+  "description": "Installs the one-shot-token LD_PRELOAD library to protect sensitive environment variables from exfiltration via /proc/self/environ. Optionally warns about credential files that should be hidden via Docker Compose mounts.",
+  "options": {
+    "protectedTokens": {
+      "type": "string",
+      "default": "GITHUB_TOKEN,OPENAI_API_KEY,ANTHROPIC_API_KEY",
+      "description": "Comma-separated environment variable names to protect via one-shot-token"
+    },
+    "hiddenCredentialFiles": {
+      "type": "string",
+      "default": ".ssh/id_rsa,.ssh/id_ed25519,.aws/credentials,.docker/config.json",
+      "description": "Comma-separated paths (relative to $HOME) to check on login. Actual hiding is done via /dev/null mounts in docker-compose.yml."
+    }
+  },
+  "containerEnv": {
+    "LD_PRELOAD": "/usr/local/lib/one-shot-token.so"
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}
