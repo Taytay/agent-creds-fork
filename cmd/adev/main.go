@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -191,6 +192,8 @@ func main() {
 		runConsole(args)
 	case "stop":
 		runStop(args)
+	case "generate", "gen":
+		runGenerate(args)
 	case "generate-nix", "nix":
 		runGenerateNix(args)
 	case "help", "-h", "--help":
@@ -211,6 +214,7 @@ Commands:
   list, ls        Interactive TUI showing running instances (default)
   console [name]  Start or attach to a sandbox
   stop [name]     Stop a running instance
+  generate        Generate configs (CA cert, envoy.json, domains.json)
   help            Show this help
 
 The default instance name is the current directory name.
@@ -221,6 +225,43 @@ Examples:
   adev console foo  Start/attach to sandbox named "foo"
   adev stop         Stop the sandbox for current directory
   adev stop foo     Stop the sandbox named "foo"`)
+}
+
+func runGenerate(args []string) {
+	workDir, _ := os.Getwd()
+
+	exe, err := os.Executable()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error finding executable: %v\n", err)
+		os.Exit(1)
+	}
+	exe, _ = filepath.EvalSymlinks(exe)
+	scriptDir := filepath.Dir(filepath.Dir(exe)) // go up from bin/
+
+	cfg, err := LoadProjectConfigWithPlugins(workDir, scriptDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading config: %v\n", err)
+		os.Exit(1)
+	}
+
+	gen, err := NewGenerator(scriptDir, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error creating generator: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := gen.Generate(); err != nil {
+		fmt.Fprintf(os.Stderr, "Error generating configs: %v\n", err)
+		os.Exit(1)
+	}
+
+	genDir := filepath.Join(scriptDir, "generated")
+	fmt.Println("Generated configs:")
+	fmt.Printf("  %s/certs/ca.crt\n", genDir)
+	fmt.Printf("  %s/certs/ca.key\n", genDir)
+	fmt.Printf("  %s/envoy.json\n", genDir)
+	fmt.Printf("  %s/domains.json\n", genDir)
+	fmt.Printf("  %s/merged-config.toml\n", genDir)
 }
 
 func fileExists(path string) bool {

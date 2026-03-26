@@ -1,0 +1,97 @@
+# Hardened Docker Compose setup with agent-creds proxy
+#
+# Architecture:
+#   vault    - credential store (gRPC)
+#   envoy    - TLS-terminating proxy with credential injection
+#   net      - holds the shared network namespace
+#   net-init - sets up iptables rules (runs once, then exits)
+#   app      - your hardened application container
+#
+# The app container shares the network namespace with 'net', so iptables
+# rules set by net-init apply to all app traffic. The app container has
+# no NET_ADMIN capability and cannot modify the rules.
+
+services:
+  vault:
+    build:
+      context: ../../vault
+    volumes:
+      - ./generated/vault.yaml:/app/vault.yaml:ro
+    environment:
+      - MACAROON_SIGNING_KEY
+      - MACAROON_ENCRYPTION_KEY
+      - STRIPE_API_KEY
+      - GITHUB_TOKEN
+    networks: [proxy]
+
+  envoy:
+    image: envoyproxy/envoy:v1.28-latest
+    entrypoint: /entrypoint.sh
+    command: ["-c", "/etc/envoy/envoy.json"]
+    volumes:
+      - ./generated/certs/ca.crt:/certs/ca.crt:ro
+      - ./generated/certs/ca.key:/certs/ca.key:ro
+      - ./generated/envoy.json:/etc/envoy/envoy.json:ro
+      - ./generated/domains.json:/etc/envoy/domains.json:ro
+      - ../../envoy-entrypoint.sh:/entrypoint.sh:ro
+    networks: [proxy]
+
+  # Holds the network namespace shared by net-init and app
+  net:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    networks: [proxy]
+
+  # Sets up iptables rules, then exits. Runs with NET_ADMIN so it can
+  # configure DNAT and firewall rules in the shared network namespace.
+  net-init:
+    image: alpine:3.20
+    network_mode: "service:net"
+    cap_add: [NET_ADMIN]
+    depends_on: [net, envoy]
+    volumes:
+      - ../lib/redirect-to-proxy.sh:/scripts/redirect-to-proxy.sh:ro
+      - ../lib/lockdown.sh:/scripts/lockdown.sh:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        apk add --no-cache iptables ip6tables >/dev/null 2>&1
+        PROXY_HOST=envoy PROXY_PORT=443 PROXY_DNS_PORT=53 sh /scripts/redirect-to-proxy.sh
+        sh /scripts/lockdown.sh
+        echo "[net-init] Done. Exiting."
+
+  # Your application container. Shares network namespace with 'net',
+  # so all traffic is subject to the iptables rules set by net-init.
+  app:
+    build:
+      context: ../..
+      dockerfile: examples/docker-compose-hardened/Dockerfile.app
+    network_mode: "service:net"
+    depends_on:
+      net-init:
+        condition: service_completed_successfully
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      # Hide credential files by mounting /dev/null over them
+      - /dev/null:/home/user/.ssh/id_rsa:ro
+      - /dev/null:/home/user/.ssh/id_ed25519:ro
+      - /dev/null:/home/user/.aws/credentials:ro
+      - /dev/null:/home/user/.docker/config.json:ro
+      - /dev/null:/home/user/.kube/config:ro
+      - /dev/null:/home/user/.npmrc:ro
+    environment:
+      # One-shot token protection
+      - LD_PRELOAD=/usr/local/lib/one-shot-token.so
+      - AGENT_CREDS_PROTECTED_TOKENS=GITHUB_TOKEN,STRIPE_API_KEY
+      # CA trust for various runtimes
+      - NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/agent-creds-ca.crt
+      - SSL_CERT_FILE=/usr/local/share/ca-certificates/agent-creds-ca.crt
+      - REQUESTS_CA_BUNDLE=/usr/local/share/ca-certificates/agent-creds-ca.crt
+      - CURL_CA_BUNDLE=/usr/local/share/ca-certificates/agent-creds-ca.crt
+    stdin_open: true
+    tty: true
+
+networks:
+  proxy:

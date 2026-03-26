@@ -1,0 +1,77 @@
+# Devcontainer Docker Compose with agent-creds proxy and hardening
+#
+# Same architecture as docker-compose-hardened, but the app service
+# is the devcontainer target.
+
+services:
+  vault:
+    build:
+      context: ../../..
+      dockerfile: vault/Dockerfile
+    volumes:
+      - ../generated/vault.yaml:/app/vault.yaml:ro
+    environment:
+      - MACAROON_SIGNING_KEY
+      - MACAROON_ENCRYPTION_KEY
+      - STRIPE_API_KEY
+      - GITHUB_TOKEN
+    networks: [proxy]
+
+  envoy:
+    image: envoyproxy/envoy:v1.28-latest
+    entrypoint: /entrypoint.sh
+    command: ["-c", "/etc/envoy/envoy.json"]
+    volumes:
+      - ../generated/certs/ca.crt:/certs/ca.crt:ro
+      - ../generated/certs/ca.key:/certs/ca.key:ro
+      - ../generated/envoy.json:/etc/envoy/envoy.json:ro
+      - ../generated/domains.json:/etc/envoy/domains.json:ro
+      - ../../../envoy-entrypoint.sh:/entrypoint.sh:ro
+    networks: [proxy]
+
+  net:
+    image: alpine:3.20
+    command: ["sleep", "infinity"]
+    networks: [proxy]
+
+  net-init:
+    image: alpine:3.20
+    network_mode: "service:net"
+    cap_add: [NET_ADMIN]
+    depends_on: [net, envoy]
+    volumes:
+      - ../../lib/redirect-to-proxy.sh:/scripts/redirect-to-proxy.sh:ro
+      - ../../lib/lockdown.sh:/scripts/lockdown.sh:ro
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        apk add --no-cache iptables ip6tables >/dev/null 2>&1
+        PROXY_HOST=envoy PROXY_PORT=443 PROXY_DNS_PORT=53 sh /scripts/redirect-to-proxy.sh
+        sh /scripts/lockdown.sh
+        echo "[net-init] Done."
+
+  app:
+    build:
+      context: ../../..
+      dockerfile: examples/devcontainer/.devcontainer/Dockerfile
+    network_mode: "service:net"
+    depends_on:
+      net-init:
+        condition: service_completed_successfully
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ../../../:/workspace:cached
+      # Hide credential files
+      - /dev/null:/home/vscode/.ssh/id_rsa:ro
+      - /dev/null:/home/vscode/.ssh/id_ed25519:ro
+      - /dev/null:/home/vscode/.aws/credentials:ro
+      - /dev/null:/home/vscode/.docker/config.json:ro
+      - /dev/null:/home/vscode/.kube/config:ro
+      - /dev/null:/home/vscode/.npmrc:ro
+    environment:
+      - AGENT_CREDS_PROTECTED_TOKENS=GITHUB_TOKEN,STRIPE_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY
+
+networks:
+  proxy:

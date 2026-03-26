@@ -1,0 +1,34 @@
+# Mac proxy: envoy + vault exposed to the host
+#
+# Port 443 is mapped to the host so that /etc/hosts entries
+# pointing upstream domains at 127.0.0.1 route through envoy.
+
+services:
+  vault:
+    build:
+      context: ../../vault
+    volumes:
+      - ./generated/vault.yaml:/app/vault.yaml:ro
+    environment:
+      - MACAROON_SIGNING_KEY
+      - MACAROON_ENCRYPTION_KEY
+      - STRIPE_API_KEY
+      - GITHUB_TOKEN
+    networks: [proxy]
+
+  envoy:
+    image: envoyproxy/envoy:v1.28-latest
+    entrypoint: /entrypoint.sh
+    command: ["-c", "/etc/envoy/envoy.json"]
+    ports:
+      - "443:443"
+    volumes:
+      - ./generated/certs/ca.crt:/certs/ca.crt:ro
+      - ./generated/certs/ca.key:/certs/ca.key:ro
+      - ./generated/envoy.json:/etc/envoy/envoy.json:ro
+      - ./generated/domains.json:/etc/envoy/domains.json:ro
+      - ../../envoy-entrypoint.sh:/entrypoint.sh:ro
+    networks: [proxy]
+
+networks:
+  proxy:
